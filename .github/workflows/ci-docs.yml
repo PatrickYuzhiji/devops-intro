@@ -1,0 +1,44 @@
+name: Check for docs-only changes
+
+# A path-filtered workflow leaves required checks pending on unrelated PRs.
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'app/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/ci-docs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      docs-only: ${{ steps.diff.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA" -- \
+            app/ .github/workflows/ci.yml .github/workflows/ci-docs.yml)
+          if [ -z "$changed" ]; then
+            echo "docs-only=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Mixed PRs trigger both workflows. Even a skipped job must have a distinct
+  # name so only the real CI result can satisfy branch protection on those PRs.
+  docs:
+    needs: changes
+    name: ${{ needs.changes.outputs.docs-only == 'true' && 'ci-ok' || 'Defer to CI' }}
+    if: needs.changes.outputs.docs-only == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "No app or CI changes."

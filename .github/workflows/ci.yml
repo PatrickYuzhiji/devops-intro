@@ -3,39 +3,61 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/ci-docs.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/ci-docs.yml'
 
 permissions:
   contents: read
 
 env:
-  GO_VERSION: '1.24.13'
-
-defaults:
-  run:
-    working-directory: app
+  # Fail if go.mod requires a newer Go instead of silently switching toolchains.
+  GOTOOLCHAIN: local
 
 jobs:
   vet:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.23', '1.24']
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
+          go-version: ${{ matrix.go }}
+          cache: true
+          # This module has no go.sum until it adds external dependencies.
+          cache-dependency-path: |
+            app/go.mod
+            app/go.sum
       - run: go vet ./...
+        working-directory: app
 
   test:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.23', '1.24']
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
+          go-version: ${{ matrix.go }}
+          cache: true
+          cache-dependency-path: |
+            app/go.mod
+            app/go.sum
       - run: go test -race -count=1 ./...
+        working-directory: app
 
   lint:
     runs-on: ubuntu-24.04
@@ -43,10 +65,23 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
+          go-version: '1.24.13'
+          cache: true
+          cache-dependency-path: |
+            app/go.mod
+            app/go.sum
       - uses: golangci/golangci-lint-action@db582008a42febd596419635a5abc9d9815daa9c # v9.2.1
         with:
           version: v2.5.0
           working-directory: app
-          skip-cache: true
+
+  ci-ok:
+    if: always()
+    needs: [vet, test, lint]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every check to pass
+        run: |
+          test "${{ needs.vet.result }}" = success
+          test "${{ needs.test.result }}" = success
+          test "${{ needs.lint.result }}" = success
